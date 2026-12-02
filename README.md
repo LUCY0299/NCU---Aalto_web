@@ -135,11 +135,11 @@ uvicorn main:app --reload --port 8000
 ```bash
 cd NCU---Aalto_web/web
 npm install
+cp .env.example .env.local     # 讓前台讀本機後端 http://localhost:8000
 npm run dev                    # http://localhost:3000 ，英文版 /en
 ```
 
-> ⚠️ 前台預設讀取**正式站** API。要讓本機前台讀本機後端，在 `web/.env.local` 加上
-> `NEXT_PUBLIC_API_URL=http://localhost:8000` 後重啟 `npm run dev`。
+> ⚠️ 沒有 `.env.local` 時，前台會直接讀取**正式站** API。
 
 ---
 
