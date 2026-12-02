@@ -472,28 +472,30 @@ def update_section_status(
 
 
 # ════════════════════════════════════════
-# 🔍 全站搜尋 API（Framer 即時下拉選單使用）
+# 🔍 全站搜尋 API（前台導覽列即時下拉選單使用）
 # ════════════════════════════════════════
-@router.get("/search", summary="全站內容即時搜尋（Framer 用）")
+@router.get("/search", summary="全站內容即時搜尋（前台導覽列用）")
 def global_search(
     q: str = Query(..., description="搜尋關鍵字"),
     locale: str = Query("zh-TW", description="語系"),
     db: Session = Depends(get_db)
 ):
     """
-    提供 Framer 前台導覽列使用的即時下拉搜尋功能。
-    會搜尋所有頁面之內容欄位（包含 JSON 格式的 Blocks/活動清單等），並整理回傳匹配的頁面跳轉連結。
-    """
-    import urllib.parse
-    import json
+    提供前台導覽列使用的即時下拉搜尋功能，最多回傳 8 筆：
+    [{ "title", "type", "url", "snippet" }, ...]
 
-    if not q or len(q.strip()) < 1:
+    - 活動、最新文章、校友分享：每篇各自一筆，連到該篇（活動 /eventlist-2?index=N、文章 /article?index=N 或外部連結）
+    - 其他內容：以「頁面」為單位，同一頁只出現一次，連到前台實際網址
+    - 摘要為關鍵字附近的純文字（JSON 清單會先解析、HTML 標籤會移除）
+    整理邏輯在 search_utils.py。
+    """
+    from search_utils import build_search_hits
+
+    keyword = (q or "").strip()
+    if not keyword:
         return []
 
-    q_clean = q.strip().lower()
-    search_pattern = f"%{q_clean}%"
-
-    # 模糊搜尋已啟用頁面的欄位內容
+    # 先用資料庫做粗篩（原始值包含關鍵字），再交給 build_search_hits 用純文字精確比對
     query_results = db.query(ContentField, Section, Page).join(
         Section, ContentField.section_id == Section.id
     ).join(
@@ -501,107 +503,20 @@ def global_search(
     ).filter(
         ContentField.locale == locale,
         Page.is_active == True,
-        ContentField.field_value.ilike(search_pattern)
+        ContentField.field_value.ilike(f"%{keyword}%")
+    ).order_by(
+        Page.display_order, Page.id, Section.display_order, Section.id,
+        ContentField.display_order, ContentField.id
     ).all()
 
-    search_hits = []
-
-    for field, section, page in query_results:
-        val_str = field.field_value
-        
-        # 1. 處理活動清單 (event_list)
-        if field.field_key == "event_list":
-            try:
-                events = json.loads(val_str)
-                for e in events:
-                    if e.get("is_active") == False:
-                        continue
-                    title = e.get("title", "")
-                    summary = e.get("summary", "")
-                    if q_clean in title.lower() or q_clean in summary.lower():
-                        path = "/eventlist-2"
-                        if locale == "en-US":
-                            path = f"/en{path}"
-                        url = f"{path}?title={urllib.parse.quote(title)}"
-                        search_hits.append({
-                            "title": title,
-                            "type": "活動消息" if locale == "zh-TW" else "Event",
-                            "url": url,
-                            "snippet": summary[:60] + "..." if len(summary) > 60 else summary
-                        })
-            except Exception:
-                pass
-            continue
-
-        # 2. 處理校友分享清單 (alumni_list)
-        if field.field_key in ["alumni_list", "alumni_sharing"]:
-            try:
-                alumni = json.loads(val_str)
-                for a in alumni:
-                    if a.get("is_active") == False:
-                        continue
-                    title = a.get("title", "")
-                    if q_clean in title.lower():
-                        link = a.get("link")
-                        if link:
-                            url = link
-                        else:
-                            path = "/alumni-detail"
-                            if locale == "en-US":
-                                path = f"/en{path}"
-                            url = f"{path}?title={urllib.parse.quote(title)}"
-                        search_hits.append({
-                            "title": title,
-                            "type": "校友分享" if locale == "zh-TW" else "Alumni",
-                            "url": url,
-                            "snippet": ""
-                        })
-            except Exception:
-                pass
-            continue
-
-        # 3. 處理一般的 blocks 區塊 (如 admission, degree, learning)
-        if "blocks" in field.field_key or field.field_key == "blocks":
-            try:
-                blocks = json.loads(val_str)
-                matched_text = ""
-                for b in blocks:
-                    if b.get("type") == "text" and b.get("text"):
-                        txt = b.get("text")
-                        if q_clean in txt.lower():
-                            matched_text = txt
-                            break
-                if matched_text:
-                    path = f"/{page.slug}" if page.slug != "home" else "/"
-                    if locale == "en-US":
-                        path = f"/en{path}" if path != "/" else "/en"
-                    
-                    if not any(h["url"] == path for h in search_hits):
-                        search_hits.append({
-                            "title": page.title,
-                            "type": "頁面" if locale == "zh-TW" else "Page",
-                            "url": path,
-                            "snippet": matched_text[:60] + "..." if len(matched_text) > 60 else matched_text
-                        })
-            except Exception:
-                pass
-            continue
-
-        # 4. 一般的一對一文字欄位 (如 title, description, content)
-        if "image" in field.field_key or "logo" in field.field_key or val_str in ["true", "false"]:
-            continue
-
-        if q_clean in val_str.lower():
-            path = f"/{page.slug}" if page.slug != "home" else "/"
-            if locale == "en-US":
-                path = f"/en{path}" if path != "/" else "/en"
-            
-            if not any(h["url"] == path for h in search_hits):
-                search_hits.append({
-                    "title": page.title,
-                    "type": "頁面" if locale == "zh-TW" else "Page",
-                    "url": path,
-                    "snippet": val_str[:60] + "..." if len(val_str) > 60 else val_str
-                })
-
-    return search_hits[:8]
+    rows = (
+        {
+            "page_slug": page.slug,
+            "section_active": section.is_active,
+            "field_key": field.field_key,
+            "field_type": field.field_type,
+            "field_value": field.field_value,
+        }
+        for field, section, page in query_results
+    )
+    return build_search_hits(rows, keyword, locale)

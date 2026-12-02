@@ -36,3 +36,7 @@ admin/backend/update_requirements_with_nested_list.py
 
 # 雜項文字檔
 event_titles.txt
+
+# 網站維護手冊（含正式站帳密與主機連線資訊，repo 為公開，絕對不可上傳）
+NCU-Aalto EMBA 網站維護手冊*.docx
+手冊舊版備份/
