@@ -1,47 +1,91 @@
-# NCU × Aalto EMBA 後台管理系統
+# NCU × Aalto EMBA 官方網站
 
-![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
+![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.111-green)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-VM-blue)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
-國立中央大學 × 阿爾托大學 EMBA 在職學位學程的**內容管理系統（CMS）**。提供頁面、區塊、多語系內容管理，並透過 REST API 供 Framer 前台動態取用。
+國立中央大學 × 阿爾托大學 高階經營管理碩士在職學位學程（EMBA）官方網站，包含：
 
-**🔗 相關資源**
-- [GitHub](https://github.com/LUCY0299/NCU---Aalto_web)
-- [後台管理](https://lucy0299.github.io/NCU---Aalto_web/)
-- [Framer 前台](https://crowded-pictogram-488999.framer.app)
+- **前台網站**（Next.js）：訪客瀏覽的網站，中英雙語
+- **後台管理系統**（FastAPI + 原生 HTML/JS）：編輯人員管理頁面內容、圖片、選單
+- **REST API**：前台每次開頁時向後台讀取最新內容，後台儲存後前台重新整理即生效，不需重新部署
+
+| 用途 | 網址 |
+|------|------|
+| 前台網站 | https://aalto.mgt.ncu.edu.tw （英文版：`/en`） |
+| 後台管理 | https://aalto-api.mgt.ncu.edu.tw/admin |
+| API 文件（Swagger） | https://aalto-api.mgt.ncu.edu.tw/docs |
+
+> 後台網域（`aalto-api`）僅限中央大學校內網路（140.115.x.x）連線，校外請先連 GlobalProtect VPN；其中 `/uploads/`（圖片與檔案）開放所有人讀取。
+>
+> **帳號密碼、伺服器連線、資料庫等資訊記錄在《NCU-Aalto EMBA 網站維護手冊》**，因 repo 為公開，手冊不放在 Git 中，請向維護者索取。
 
 ---
 
 ## 目錄
 
-- [功能特性](#功能特性)
+- [系統架構](#系統架構)
+- [目錄結構](#目錄結構)
 - [技術棧](#技術棧)
-- [快速開始](#快速開始)
-- [登入帳密](#登入帳密)
-- [API 文件](#api-文件)
+- [本機開發](#本機開發)
+- [環境變數](#環境變數)
 - [資料模型](#資料模型)
-- [Framer Code Components](#framer-code-components)
-- [環境切換](#環境切換)
-- [部署指南](#部署指南)
+- [API 概要](#api-概要)
+- [部署到正式站](#部署到正式站)
+- [開發注意事項](#開發注意事項)
 - [Git 協作流程](#git-協作流程)
-- [常見問題](#常見問題)
-- [故障排除](#故障排除)
 - [開發者](#開發者)
-- [注意事項](#注意事項)
-- [授權](#授權)
 
 ---
 
-## 功能特性
+## 系統架構
 
-- 📄 **頁面管理**：支援無限層級頁面樹狀結構
-- 🧩 **區塊編輯**：靈活新增/編輯/刪除內容區塊
-- 🌍 **多語系**：支援繁體中文、英文自動切換
-- 🔐 **JWT 認證**：安全的登入驗證機制
-- 📱 **Framer 集成**：REST API 供前台動態取用
-- 🔄 **雙環境**：開發（SQLite）/ 正式（PostgreSQL + Render）
-- ⚙️ **自動 API 文件**：Swagger 和 ReDoc
+正式環境全部架設在中央大學的 Ubuntu 24.04 虛擬機上，以 systemd 常駐服務、nginx 依網域分流。
+
+```
+                  ┌ aalto.mgt.ncu.edu.tw（公開）──────────────────────────────┐
+訪客瀏覽器 ─────▶ │  /                     ─▶ :3000 Next.js 前台（aalto-web）  │
+                  │  /api/v1/content/…、/api/v1/search、/api/v1/pages/{slug}  │
+                  │  /uploads/…            ─▶ :8000 FastAPI（只允許 GET）      │
+                  └───────────────────────────────────────────────────────────┘
+                  ┌ aalto-api.mgt.ncu.edu.tw（只限校內，/uploads/ 例外）──────┐
+編輯人員 ───────▶ │  /admin、/api/v1/…、/docs ─▶ :8000 FastAPI（aalto-admin）  │
+                  └───────────────────────────────────────────────────────────┘
+                                         ▼
+                           PostgreSQL 18（VM 本機，資料庫 aalto_db）
+```
+
+訪客的瀏覽器只連公開網域 `aalto.mgt.ncu.edu.tw`，由 nginx 把讀取內容的 API 與圖片轉給後端；登入、儲存、上傳等寫入操作只能從校內的 `aalto-api` 網域進行。
+
+---
+
+## 目錄結構
+
+```
+NCU---Aalto_web/
+├── web/                          # 前台 Next.js
+│   └── app/
+│       ├── layout.jsx            # 全站外框：Navbar + CTA + Footer、動態分頁標題 / favicon
+│       ├── page.jsx              # 首頁
+│       ├── <路徑>/page.jsx       # 各頁面（about-emba、event、information、degree…）
+│       ├── en/                   # 英文版頁面（結構與中文版相同）
+│       ├── components/           # 19 個頁面元件，各自呼叫後台 API
+│       └── globals.css
+├── admin/
+│   ├── backend/                  # 後端 FastAPI
+│   │   ├── main.py               # 入口：CORS、圖片上傳、Logo API、掛載 /admin
+│   │   ├── database.py           # 資料庫連線（讀 .env 的 DATABASE_URL）
+│   │   ├── models.py / schemas.py
+│   │   ├── routers/auth.py       # 登入 / JWT
+│   │   ├── routers/pages.py      # 頁面、區塊、欄位、前台內容、搜尋 API
+│   │   ├── search_utils.py       # 全站搜尋的結果整理（前台網址對照表 PAGE_ROUTES）
+│   │   ├── seed.py               # 初始資料（每次啟動自動執行，不覆蓋既有資料）
+│   │   ├── change_password.py    # 修改後台帳號密碼
+│   │   └── uploads/              # 上傳的圖片（依頁面分資料夾）
+│   └── frontend/                 # 後台介面：index（登入）、dashboard（頁面列表）、editor（編輯器）
+└── README.md
+```
 
 ---
 
@@ -49,353 +93,172 @@
 
 | 項目 | 技術 |
 |------|------|
-| **後端框架** | FastAPI 0.111.0 |
-| **伺服器** | Uvicorn (ASGI) |
-| **ORM** | SQLAlchemy 2.0 |
-| **資料庫（開發）** | SQLite |
-| **資料庫（正式）** | PostgreSQL (Supabase) |
-| **認證** | JWT + passlib/bcrypt |
-| **驗證** | Pydantic |
-| **後台介面** | 原生 HTML/CSS/JS |
-| **前台設計** | Framer + React (TypeScript) |
+| 前台 | Next.js 16（App Router）、React 19、Tailwind CSS 4 |
+| 後端 | FastAPI 0.111、Uvicorn、SQLAlchemy 2.0、Pydantic 2 |
+| 資料庫 | 本機 SQLite ／ 正式 PostgreSQL 18 |
+| 認證 | JWT（python-jose）+ bcrypt |
+| 後台編輯器 | 原生 HTML/CSS/JS + Quill 1.3.6 富文本 |
+| 正式環境 | Ubuntu 24.04、nginx、systemd、Let's Encrypt |
+
+> Next.js 16 有不少破壞性變更，修改前台前請先看 `web/AGENTS.md` 的提醒。
 
 ---
 
-## 快速開始
+## 本機開發
 
-### 系統需求
-- Python 3.8+
-- Git
-- VSCode（推薦）
+需求：Python 3.10+、Node.js 20+、Git
 
-### 1. 克隆並進入項目
+### 1. 後端（API + 後台介面）
 
 ```bash
 git clone https://github.com/LUCY0299/NCU---Aalto_web.git
 cd NCU---Aalto_web/admin/backend
-```
 
-### 2. 建立虛擬環境
-
-```bash
 python -m venv venv
+venv\Scripts\activate          # Windows
+source venv/bin/activate       # macOS / Linux
 
-# Windows
-venv\Scripts\activate
-
-# macOS / Linux
-source venv/bin/activate
-```
-
-### 3. 安裝依賴
-
-```bash
 pip install -r requirements.txt
-```
-
-### 4. 設定環境變數
-
-```bash
-cp .env.example .env
-```
-
-編輯 `.env`（預設本機開發）：
-
-```env
-SECRET_KEY=your-random-secret-key-here
-TOKEN_EXPIRE_HOURS=24
-DATABASE_URL=sqlite:///./admin.db
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=your-admin-password-here
-```
-
-> 產生隨機密鑰：`python -c "import secrets; print(secrets.token_hex(32))"`
-
-### 5. 初始化資料庫
-
-```bash
-python seed.py
-```
-
-### 6. 啟動伺服器
-
-```bash
+cp .env.example .env           # 內容見「環境變數」
 uvicorn main:app --reload --port 8000
 ```
 
-訪問：
-- 後台：http://localhost:8000/admin
+第一次啟動會自動建立資料表並寫入初始資料（不必另外執行 `seed.py`）。
+
+- 後台：http://localhost:8000/admin/ （本機預設帳號 `admin`，密碼為 `.env` 的 `ADMIN_PASSWORD`）
 - API 文件：http://localhost:8000/docs
-- ReDoc：http://localhost:8000/redoc
+
+> ⚠️ 啟動時終端機會印出目前連線的資料庫。若看到 `[DB][WARNING] 遠端/正式站資料庫`，代表你正在直接修改**正式站資料**，請立刻檢查 `.env` 的 `DATABASE_URL`。
+
+### 2. 前台（Next.js）
+
+```bash
+cd NCU---Aalto_web/web
+npm install
+npm run dev                    # http://localhost:3000 ，英文版 /en
+```
+
+> ⚠️ 前台預設讀取**正式站** API。要讓本機前台讀本機後端，在 `web/.env.local` 加上
+> `NEXT_PUBLIC_API_URL=http://localhost:8000` 後重啟 `npm run dev`。
 
 ---
 
-## 登入帳密
+## 環境變數
 
-### 本機開發環境（SQLite）
+### 後端 `admin/backend/.env`
 
-| 欄位 | 值 |
-|------|-----|
-| 帳號 | `admin` |
-| 密碼 | `your-admin-password-here` |
+| 變數 | 說明 |
+|------|------|
+| `SECRET_KEY` | JWT 簽章密鑰。產生：`python -c "import secrets; print(secrets.token_hex(32))"` |
+| `TOKEN_EXPIRE_HOURS` | 登入有效時間（小時），預設 24 |
+| `DATABASE_URL` | 本機 `sqlite:///./admin.db`；正式 `postgresql://使用者:密碼@127.0.0.1:5432/資料庫` |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 首次建立管理員帳號用。之後改密碼請用 `python change_password.py` |
 
-### 遠端正式環境（Render + Supabase）
+### 前台 `web/.env.local`（本機）／ `web/.env.production`（正式站）
 
-| 欄位 | 值 |
-|------|-----|
-| 帳號 |  `admin` |
-| 密碼 | `your-render-password-here` |
+| 變數 | 說明 |
+|------|------|
+| `NEXT_PUBLIC_API_URL` | 後台 API 位址。正式站為 `https://aalto.mgt.ncu.edu.tw`（經公開網域轉接）；本機開發用 `http://localhost:8000`；未設定時程式預設 `https://aalto-api.mgt.ncu.edu.tw`（只限校內）。修改後需重新 `npm run build` |
 
-> 遠端環境帳密存於 Render 的環境變數中，不公開在程式碼中
-
----
-
-## API 文件
-
-完整文件請啟動後訪問 `/docs`。主要端點：
-
-### 驗證
-| 方法 | 路徑 | 說明 |
-|------|------|------|
-| POST | `/api/v1/auth/login` | 登入，取得 JWT |
-| GET  | `/api/v1/auth/me` | 取得當前使用者 |
-
-### 頁面管理（需登入）
-| 方法 | 路徑 | 說明 |
-|------|------|------|
-| GET  | `/api/v1/pages` | 取得頁面列表 |
-| GET  | `/api/v1/pages/{slug}` | 取得頁面內容 |
-| POST | `/api/v1/pages` | 新增頁面 |
-| PUT  | `/api/v1/pages/{slug}` | 更新頁面 |
-| DELETE | `/api/v1/pages/{slug}` | 刪除頁面 |
-| GET  | `/api/v1/page-tree` | 取得頁面樹狀結構 |
-
-### 區塊與內容
-| 方法 | 路徑 | 說明 |
-|------|------|------|
-| POST | `/api/v1/pages/{slug}/sections` | 新增區塊 |
-| PUT  | `/api/v1/sections/{id}` | 更新區塊 |
-| DELETE | `/api/v1/sections/{id}` | 刪除區塊 |
-
-### Framer 前台專用（不需登入）
-```
-GET /api/v1/content/{slug}/{section_key}?locale=zh-TW
-```
-
-**範例**：
-```javascript
-const data = await fetch('/api/v1/content/home/hero?locale=zh-TW').then(r => r.json());
-console.log(data.fields.title);
-```
+`.env` 含密鑰，已列在 `.gitignore`，**請勿上傳**。
 
 ---
 
 ## 資料模型
 
 ```
-Page（頁面）
-  ├── Section（區塊）× N
-  │     └── ContentField（欄位）× N × 語系 (zh-TW, en-US)
-  └── children（子頁面，支援遞迴）
+Page（頁面，slug 例如 home、events）
+  ├── Section（區塊，section_key 例如 hero、event_news）× N
+  │     └── ContentField（欄位）× N × 語系（zh-TW / en-US）
+  └── 子頁面（以 parent_slug 指向父頁面）
 ```
 
-- **Page**：頁面（首頁、校友分享等），支援無限層級
-- **Section**：頁面內的區塊（Hero、介紹文字等）
-- **ContentField**：區塊內的文字欄位，每個欄位有中英文兩份
+清單類內容（活動、文章、校友、連結卡片、導覽列…）以 JSON 陣列字串存在單一欄位中，每筆都有 `is_active`，設為 `false` 時前台不顯示。
 
 ---
 
-## Framer Code Components
+## API 概要
 
-前台有 **16 個 React (TypeScript) Code Components**，每個都對應後台的不同頁面和區塊。
+完整、可試打的文件在 `/docs`。前綴皆為 `/api/v1`。
 
-完整的對應表請查看：**[FRAMER_MAPPING.md](./FRAMER_MAPPING.md)**
+| 方法 | 路徑 | 登入 | 說明 |
+|------|------|:---:|------|
+| POST | `/auth/login` | | 登入，取得 JWT |
+| GET | `/content/{slug}/{section_key}?locale=` | | **前台主要使用**：取得單一區塊內容 |
+| GET | `/pages/{slug}` | | 取得頁面完整內容 |
+| GET | `/search?q=&locale=` | | 導覽列全站搜尋（最多 8 筆） |
+| GET | `/pages`、`/page-tree` | ✔ | 頁面列表 / 樹狀結構 |
+| PUT | `/sections/{id}/fields` | ✔ | **後台儲存時使用**：批次更新區塊欄位 |
+| PATCH | `/sections/{id}/status` | ✔ | 啟用 / 停用區塊 |
+| POST | `/upload` | ✔ | 上傳圖片，存到 `uploads/<頁面>/` |
 
-### 快速查詢
-
-| Component | 頁面 | 區塊 | 用途 |
-|-----------|------|------|------|
-| LearningInfo.tsx | learning | learning_header | 學習資訊區塊 |
-| EventList.tsx | events | event_news | 活動列表 |
-| EventDetail.tsx | events | event_news | 活動詳情頁 |
-| AlumniList.tsx | alumni | alumni_sharing | 校友分享清單 |
-| ConnectHomeHero.tsx | home | hero | 首頁 Hero |
-| ConnectHomeIntro.tsx | home | intro | 首頁介紹 |
-| Contact.tsx | contact | contact_info | 聯絡資訊 |
-| ... | ... | ... | [詳見 FRAMER_MAPPING.md](./FRAMER_MAPPING.md) |
-
-### FRAMER_MAPPING.md 包含
-
-- ✅ 所有 16 個 Components 的完整清單
-- ✅ 每個 Component 的對應 API 端點
-- ✅ 多語系處理方式
-- ✅ 圖片 URL 處理方法
-- ✅ 常見問題快速除錯
-- ✅ 新增 Component 檢查清單
+```javascript
+// 前台讀取範例
+const res = await fetch(`${BASE_URL}/api/v1/content/home/hero?locale=zh-TW`);
+const { is_active, fields } = await res.json();   // fields.title、fields.image_url …
+```
 
 ---
 
-## 環境切換
+## 部署到正式站
 
-本專案支援 **兩種環境**：
-
-| 項目 | 本機開發 | 遠端正式 |
-|------|--------|---------|
-| 資料庫 | SQLite | PostgreSQL |
-| 本機狀態 | ⚠️ **必須開著** | ✨ **可以關機** |
-| 24/7 運行 | ❌ | ✅ |
-| 適用場景 | 開發/測試 | 上線/運營 |
-
-### 切換到本機開發（SQLite）
-
-修改 `.env`：
-```env
-DATABASE_URL=sqlite:///./admin.db
-```
-
-重啟 Uvicorn：
-```bash
-uvicorn main:app --reload --port 8000
-```
-
-### 切換到遠端環境（Render + Supabase）
-
-1. **取得 Supabase 連接字串**
-   - 登入 [supabase.com/dashboard](https://supabase.com/dashboard)
-   - 進入專案 → Settings → Database
-   - 複製 Connection string (URI)
-
-2. **修改 `.env`**
-   ```env
-   DATABASE_URL=postgresql://user:password@host.supabase.co:5432/postgres
-   ```
-
-3. **重啟 Uvicorn**
-   ```bash
-   uvicorn main:app --reload --port 8000
-   ```
-
-完成後，本機可隨時關機，網站在 Render 上 24/7 運行。
-
-### ⚠️ Render 免費方案
-
-- 15 分鐘無流量 → 自動休眠
-- 重新喚醒需 ~30 秒
-- 免費方案限 750 小時/月
-
-升級或改用其他平台：
-- [Railway](https://railway.app)：$5 免費額度
-- [fly.io](https://fly.io)：免費實例
-
----
-
-## 部署指南
-
-### 後端部署到 Render
-
-已部署到 Render，無需重新部署（除非代碼大改）。
-
-### 前端部署到 GitHub Pages
+程式碼合併到 `main` 後，正式站**不會自動更新**，需 SSH 進伺服器手動更新（連線資訊見維護手冊）。只改後台內容（文字、圖片）不需要部署。
 
 ```bash
-# 需在 Git Bash 中執行
-sh deploy.sh
+cd ~/NCU---Aalto_web
+git pull origin main
+
+# 前台（web/ 有改動時）
+cd web && npm install && npm run build
+sudo systemctl restart aalto-web
+
+# 後端（admin/backend/ 有改動時）
+sudo systemctl restart aalto-admin
+
+# 後台介面（admin/frontend/ 有改動時）：git pull 後即生效，瀏覽器 Ctrl+F5 強制重新整理
+
+# 查看錯誤
+sudo journalctl -u aalto-admin -n 100 --no-pager
 ```
 
-部署後訪問：https://lucy0299.github.io/NCU---Aalto_web/
+正式站需定期備份**資料庫**與 **`admin/backend/uploads/` 資料夾**（資料庫只存圖片網址，圖片檔案在 uploads）。目前伺服器**沒有自動備份排程**，請手動備份或設定排程。
+
+修改 nginx 設定時，請保留 `aalto-api` 中 `/uploads/` 開放讀取的例外：資料庫中的圖片網址都指向 `aalto-api`，移除後校外訪客會看不到所有圖片。
+
+---
+
+## 開發注意事項
+
+- **新增前台頁面**時需同時建立：
+  1. `web/app/<路徑>/page.jsx` **與** `web/app/en/<路徑>/page.jsx`
+  2. 在 `admin/backend/search_utils.py` 的 `PAGE_ROUTES` 加上「後台 slug → 前台網址、中英文名稱」，新頁面才搜尋得到
+  3. 需要出現在選單的話，到後台「導覽列」加入連結（中英文都要）
+- 使用 `useSearchParams()` 的頁面要包在 `<Suspense>` 裡（參考 `app/eventlist-2/page.jsx`），否則 `npm run build` 會失敗。
+- 圖片網址：後台編輯器會把上傳結果存成完整網址 `https://aalto-api.mgt.ncu.edu.tw/uploads/...`；前台的 `getImageUrl()` 對相對路徑會自動補上 `NEXT_PUBLIC_API_URL`。
+- 活動、文章詳情頁以陣列位置 `?index=N` 取資料；調整清單順序後，舊的分享連結會指到不同篇。
+- 本機與正式站資料庫各自獨立，不會同步。
 
 ---
 
 ## Git 協作流程
 
-團隊成員：Lucy（前台） + Rong（後台）
-
-### 基本流程
-
-```
-1. 切回自己分支並拉取最新 main
-   git checkout <your-branch>
-   git pull origin main
-
-2. 修改 → 提交 → 推上
-   git add <files>
-   git commit -m "說明"
-   git push origin <your-branch>
-
-3. 合併回 main
-   git checkout main
-   git pull origin main
-   git merge <your-branch>
-   git push origin main
-
-4. 回到自己分支並拉取最新
-   git checkout <your-branch>
-   git pull origin main
-```
-
-### 注意事項
-- 每次開始前都要 `git pull origin main`
-- 合併前讓對方知道，避免同時合併
-- 有衝突先解決再提交
-
----
-
-## 常見問題
-
-### 啟動後無法連接 API
-
-1. 虛擬環境是否啟動（看 `(venv)` 提示）
-2. Uvicorn 是否在跑
-3. 防火牆是否阻止 8000 連接埠
-4. `API_BASE` 網址是否正確
-
-### 跑 seed.py 失敗
-
-1. 是否在 `backend` 目錄下
-2. `.env` 是否存在且有 `DATABASE_URL`
-3. 是否有 `admin.db` 的寫入權限
-
-### 怎麼在本機和遠端環境間切換？
-
-只需修改 `.env` 的 `DATABASE_URL` 並重啟 Uvicorn，詳見 [環境切換](#環境切換)。
-
-### Framer 元件無法讀取資料
-
-1. 後端 Uvicorn 是否還在執行
-2. Dev Tunnel 是否還連著（URL 會過期）
-3. 圖片 URL 是否包含完整域名
-
----
-
-## 故障排除
-
-### 生產環境 API 無法訪問
+`main` 為正式版本，每位開發者在自己的分支開發，完成後合併回 `main`。
 
 ```bash
-# 檢查 Render 服務
-curl https://your-render-app.onrender.com/docs
+git checkout <你的分支>
+git pull origin main                 # 開始前先同步
 
-# 查看 Render Logs
-# 進入 Render Dashboard → 對應的 Web Service → Logs
+git add <檔案>
+git commit -m "feat: 說明"            # feat / fix / refactor / style / chore
+git push origin <你的分支>
+
+git checkout main && git pull origin main
+git merge <你的分支> && git push origin main
+git checkout <你的分支>
 ```
 
-### 資料庫連接失敗
-
-**Supabase 連接失敗**：
-- 確認連接字串是否正確（含密碼和埠口 5432）
-- 檢查網路連線
-- 驗證 Supabase 專案是否還在運行
-
-**本機 SQLite 無法寫入**：
-- 檢查磁碟空間
-- 確認 `admin.db` 檔案權限
-- 嘗試刪除後重新 `python seed.py`
-
-### 編輯器無法保存
-
-1. 檢查瀏覽器開發者工具 Network tab
-2. 確認後端 Uvicorn 仍在執行
-3. 查看 `.env` 中的 `API_BASE` 是否正確
+- 不要直接在 `main` 上修改；合併前先告知其他成員
+- 不要提交 `.env`、`*.db`、`venv/`、`node_modules/`、測試用的 `uploads/` 檔案與 `*.bak`
 
 ---
 
@@ -403,43 +266,8 @@ curl https://your-render-app.onrender.com/docs
 
 | 名字 | 聯絡方式 |
 |------|---------|
-| Lucy | [@LUCY0299](https://github.com/LUCY0299) |
-| Rong | [lizrong1017@gmail.com](mailto:lizrong1017@gmail.com) |
-
-### 說明
-
-兩位都參與全棧開發，包括系統架構、API、前台設計、後台介面、資料庫設計、內容管理與測試。
-
-### 貢獻指南
-
-1. 不要直接在 `main` 修改
-2. 創建自己的子分支
-3. 提交前確保本機功能正常
-4. 合併前同步最新 `main`
-
----
-
-## 注意事項
-
-### 安全性
-
-- `.env` 不可上傳 Git（已加入 `.gitignore`）
-- 正式上線前務必修改預設密碼
-- `main.py` 中改 CORS：`allow_origins` 改為實際網域
-
-### 資料管理
-
-- `admin.db` 是本機資料庫，不要上傳 Git
-- 本機資料和遠端資料各自獨立（不會同步）
-- 要同步資料需手動匯出/匯入
-
-### Framer 相關
-
-- Framer Code Components 存在雲端專案中（本機 Git 找不到）
-- 編輯時確保 `BASE_URL` 指向正確後端
-- 發佈前在真實網址測試（編輯器預覽不支援網址參數）
-
----
+| 琦崴（Lucy） | [@LUCY0299](https://github.com/LUCY0299) |
+| 芝瑢（Rong） | [lizrong1017@gmail.com](mailto:lizrong1017@gmail.com) |
 
 ## 授權
 
